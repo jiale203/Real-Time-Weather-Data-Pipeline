@@ -1,0 +1,64 @@
+services:
+# ------------------STORAGE LAYER--------------------------
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    command: server /data --console-address ":9001"
+    volumes:
+      - ./storage:/data
+
+#-------------------------INGESTION------------------------------------
+  weather_producer:
+    build: ./producer  # <--- Points to producer/Dockerfile
+    container_name: weather_producer
+    depends_on:
+      - minio
+    environment:
+      - API_KEY=${OPENWEATHER_API_KEY}
+      - AWS_ACCESS_KEY_ID= ${MINIO_ROOT_USER}
+      - AWS_SECRET_ACCESS_KEY= ${MINIO_ROOT_PASSWORD}
+      - MINIO_ENDPOINT=http://minio:9000
+    # Since the script is inside the 'producer' folder, 
+    # and the Dockerfile probably copies it to /app, this should work:
+    command: python weather_producer.py
+
+#-------------------------PROCESSING (BRONZE -> SILVER)------------------------
+  weather_cleaner:
+    build: ./producer  # <--- Reuses the same Dockerfile as the producer
+    container_name: weather_cleaner
+    depends_on:
+      - minio
+    volumes:
+      - ./spark:/app/spark  # Mounts your cleaning script into the container
+    environment:
+      - AWS_ACCESS_KEY_ID= ${MINIO_ROOT_USER}
+      - AWS_SECRET_ACCESS_KEY= ${MINIO_ROOT_PASSWORD}
+      - MINIO_ENDPOINT=http://minio:9000
+    # Execute the cleaning script located in the mounted volume
+    command: python spark/weather_cleaning.py
+
+#----------------------------------AGGREGATION----------------------------------
+  weather_gold:
+    build: ./producer
+    container_name: weather_gold
+    depends_on:
+      - minio
+    volumes:
+      - ./spark:/app
+    environment:
+      - PYTHONUNBUFFERED=1
+      - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD}
+      - MINIO_ENDPOINT=http://minio:9000
+    command: python weather_gold.py
+
+      
+#-------------------AIRFLOW FOR ORCHESTRATION? MAYBE IN THE FUTURE-------------------------
+
+    
